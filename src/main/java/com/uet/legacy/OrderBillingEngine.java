@@ -6,9 +6,8 @@ import com.uet.legacy.payment.PaymentResult;
 import com.uet.legacy.payment.PaymentStrategy;
 import com.uet.legacy.pricing.DiscountCalculator;
 import com.uet.legacy.pricing.TaxCalculator;
-import java.io.FileWriter;
-import java.io.IOException;
-import java.time.LocalDateTime;
+import com.uet.legacy.repository.FileOrderRepository;
+import com.uet.legacy.repository.OrderRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,12 +21,11 @@ import java.util.Optional;
  */
 public class OrderBillingEngine {
 
-    // Bad Practice 1: Hardcoded file paths and direct file manipulation
-    private String logFilePath = "order_audit.log";
     private final DiscountCalculator discountCalculator = new DiscountCalculator();
     private final TaxCalculator taxCalculator = new TaxCalculator();
     private final PaymentRegistry payments = PaymentRegistry.withDefaults();
     private final NotificationRegistry notifications = NotificationRegistry.withDefaults();
+    private final OrderRepository repository = new FileOrderRepository("order_audit.log");
 
     public boolean processOrder(Map<String, Object> orderData) {
         // 1. Input Validation (Messy nested validation and console error printing)
@@ -86,13 +84,8 @@ public class OrderBillingEngine {
         }
         String paymentStatus = result.getStatus();
 
-        // 4. Direct File Saving (Side-effect inside business logic)
-        try (FileWriter writer = new FileWriter(logFilePath, true)) {
-            writer.write(LocalDateTime.now() + " | Order for: " + email + " | Payable: PKR " 
-                         + payableAmount + " | Status: " + paymentStatus + "\n");
-        } catch (IOException e) {
-            System.out.println("Failed to write order log: " + e.getMessage());
-        }
+        // 4. Persistence (Repository interface)
+        repository.save(email, payableAmount, paymentStatus);
 
         // 5. Notification Dispatch (Decoupled via Registry)
         String notifyChannel = (String) orderData.getOrDefault("notifyChannel", "EMAIL");
@@ -103,10 +96,10 @@ public class OrderBillingEngine {
 
     // Helper getter/setter for testing file path redirection
     public void setLogFilePath(String logFilePath) {
-        this.logFilePath = logFilePath;
+        ((FileOrderRepository) repository).setFilePath(logFilePath);
     }
 
     public String getLogFilePath() {
-        return logFilePath;
+        return ((FileOrderRepository) repository).getFilePath();
     }
 }
