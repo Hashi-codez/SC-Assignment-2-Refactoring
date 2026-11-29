@@ -1,5 +1,6 @@
 package com.uet.legacy;
 
+import com.uet.legacy.notification.NotificationRegistry;
 import com.uet.legacy.payment.PaymentRegistry;
 import com.uet.legacy.payment.PaymentResult;
 import com.uet.legacy.payment.PaymentStrategy;
@@ -26,6 +27,7 @@ public class OrderBillingEngine {
     private final DiscountCalculator discountCalculator = new DiscountCalculator();
     private final TaxCalculator taxCalculator = new TaxCalculator();
     private final PaymentRegistry payments = PaymentRegistry.withDefaults();
+    private final NotificationRegistry notifications = NotificationRegistry.withDefaults();
 
     public boolean processOrder(Map<String, Object> orderData) {
         // 1. Input Validation (Messy nested validation and console error printing)
@@ -92,16 +94,9 @@ public class OrderBillingEngine {
             System.out.println("Failed to write order log: " + e.getMessage());
         }
 
-        // 5. Direct Notification Dispatch (Coupled side-effect)
+        // 5. Notification Dispatch (Decoupled via Registry)
         String notifyChannel = (String) orderData.getOrDefault("notifyChannel", "EMAIL");
-        if (notifyChannel.equals("EMAIL")) {
-            System.out.println("[EMAIL DISPATCHED] To: " + email + " | Your order of PKR " 
-                               + String.format("%.2f", payableAmount) + " is confirmed!");
-        } else if (notifyChannel.equals("SMS")) {
-            String phone = (String) orderData.getOrDefault("phone", "0300-0000000");
-            System.out.println("[SMS DISPATCHED] To: " + phone + " | Order confirmed! Paid: PKR " 
-                               + String.format("%.2f", payableAmount));
-        }
+        notifications.find(notifyChannel).ifPresent(n -> n.send(orderData, email, payableAmount));
 
         return true;
     }
