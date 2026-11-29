@@ -1,9 +1,13 @@
 package com.uet.legacy;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -15,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Safety-net (characterization) tests. They describe what the LEGACY engine
@@ -139,5 +144,198 @@ class OrderBillingEngineTest {
         o.put("country", country);
         assertTrue(engine.processOrder(o));
         assertTrue(output().contains("PKR " + expectedPayable + " is confirmed"));
+    }
+
+    // ---------- 4. payment options ----------
+
+    @Test
+    void missingPaymentMethodDefaultsToCashAndFails() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.remove("paymentMethod");
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Unsupported payment method: CASH"));
+    }
+
+    @Test
+    void unsupportedPaymentMethodFails() {
+        assertFalse(engine.processOrder(order("REGULAR", 1000.0, 1, "BITCOIN")));
+        assertTrue(output().contains("Unsupported payment method: BITCOIN"));
+    }
+
+    @Test
+    void validCreditCardSucceeds() {
+        assertTrue(engine.processOrder(order("REGULAR", 1000.0, 1, "CREDIT_CARD")));
+        assertTrue(output().contains("Processing credit card payment of PKR 1170.0"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "1234", "12345678901234567", "123456789012345a"})
+    void invalidCreditCardFails(String card) {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("cardNumber", card);
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Card declined: Must be 16 digits."));
+    }
+
+    @Test
+    void validEasyPaisaSucceeds() {
+        assertTrue(engine.processOrder(order("REGULAR", 1000.0, 1, "EASYPAISA")));
+        assertTrue(output().contains("Sending EasyPaisa OTP push to 03001234567 for PKR 1170.0"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "04001234567", "0300123", "030012345678"})
+    void invalidEasyPaisaFails(String mobile) {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "EASYPAISA");
+        o.put("mobileNumber", mobile);
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("EasyPaisa failed: Invalid mobile number."));
+    }
+
+    @Test
+    void cashOnDeliveryUnderLimitSucceeds() {
+        assertTrue(engine.processOrder(order("REGULAR", 1000.0, 1, "CASH_ON_DELIVERY")));
+    }
+
+    @Test
+    void cashOnDeliveryAboveLimitFails() {
+        assertFalse(engine.processOrder(order("REGULAR", 22000.0, 1, "CASH_ON_DELIVERY")));
+        assertTrue(output().contains("Cash on delivery not allowed for orders above PKR 25,000."));
+    }
+
+    // ---------- 5. invalid input / error paths ----------
+
+    @Test
+    void nullOrderIsRejected() {
+        assertFalse(engine.processOrder(null));
+        assertTrue(output().contains("Error: Order data is empty!"));
+    }
+
+    @Test
+    void emptyOrderIsRejected() {
+        assertFalse(engine.processOrder(new HashMap<>()));
+        assertTrue(output().contains("Error: Order data is empty!"));
+    }
+
+    @Test
+    void missingEmailIsRejected() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.remove("customerEmail");
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Error: Invalid customer email!"));
+    }
+
+    @Test
+    void invalidEmailWithoutAtIsRejected() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("customerEmail", "ali.uet.edu.pk");
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Error: Invalid customer email!"));
+    }
+
+    @Test
+    void missingItemsListIsRejected() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.remove("items");
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Error: Cart has no items!"));
+    }
+
+    @Test
+    void emptyItemsListIsRejected() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("items", new ArrayList<>());
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Error: Cart has no items!"));
+    }
+
+    @Test
+    void itemMissingPriceIsRejected() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("items", List.of(new HashMap<>(Map.of("quantity", 1))));
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Error: Missing item price or quantity!"));
+    }
+
+    @Test
+    void itemMissingQuantityIsRejected() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("items", List.of(new HashMap<>(Map.of("price", 1000.0))));
+        assertFalse(engine.processOrder(o));
+        assertTrue(output().contains("Error: Missing item price or quantity!"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.0, -50.0})
+    void nonPositivePriceIsRejected(double badPrice) {
+        assertFalse(engine.processOrder(order("REGULAR", badPrice, 1, "CREDIT_CARD")));
+        assertTrue(output().contains("Error: Invalid price or quantity for item!"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -2})
+    void nonPositiveQuantityIsRejected(int badQty) {
+        assertFalse(engine.processOrder(order("REGULAR", 1000.0, badQty, "CREDIT_CARD")));
+        assertTrue(output().contains("Error: Invalid price or quantity for item!"));
+    }
+
+    @Test
+    void integerPriceThrowsClassCastException() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("items", List.of(new HashMap<>(Map.of("price", 1000, "quantity", 1))));
+        assertThrows(ClassCastException.class, () -> engine.processOrder(o));
+    }
+
+    // ---------- 6. audit log ----------
+
+    @Test
+    void successfulOrderWritesAuditLog() throws IOException {
+        assertTrue(engine.processOrder(order("REGULAR", 1000.0, 1, "CREDIT_CARD")));
+        String log = Files.readString(logFile);
+        assertTrue(log.contains("Order for: ali@uet.edu.pk"));
+        assertTrue(log.contains("Payable: PKR 1170.0"));
+        assertTrue(log.contains("Status: PAID"));
+    }
+
+    @Test
+    void cashOnDeliveryWritesPendingCashStatusToLog() throws IOException {
+        assertTrue(engine.processOrder(order("REGULAR", 1000.0, 1, "CASH_ON_DELIVERY")));
+        String log = Files.readString(logFile);
+        assertTrue(log.contains("Status: PENDING_CASH"));
+    }
+
+    @Test
+    void failedOrderDoesNotWriteAuditLog() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("cardNumber", "bad");
+        assertFalse(engine.processOrder(o));
+        assertTrue(Files.notExists(logFile));
+    }
+
+    // ---------- 7. notifications ----------
+
+    @Test
+    void smsNotificationUsesProvidedPhone() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("notifyChannel", "SMS");
+        o.put("phone", "0300-9876543");
+        assertTrue(engine.processOrder(o));
+        assertTrue(output().contains("[SMS DISPATCHED] To: 0300-9876543 | Order confirmed! Paid: PKR 1170.00"));
+    }
+
+    @Test
+    void smsNotificationUsesDefaultPhoneWhenMissing() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("notifyChannel", "SMS");
+        assertTrue(engine.processOrder(o));
+        assertTrue(output().contains("[SMS DISPATCHED] To: 0300-0000000 | Order confirmed! Paid: PKR 1170.00"));
+    }
+
+    @Test
+    void unknownNotificationChannelStillSucceeds() {
+        Map<String, Object> o = order("REGULAR", 1000.0, 1, "CREDIT_CARD");
+        o.put("notifyChannel", "PUSH");
+        assertTrue(engine.processOrder(o));
+        assertFalse(output().contains("DISPATCHED"));
     }
 }
