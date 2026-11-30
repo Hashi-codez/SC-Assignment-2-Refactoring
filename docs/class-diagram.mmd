@@ -1,0 +1,35 @@
+classDiagram
+    class OrderBillingEngine {
+        +processOrder(Map) boolean
+        +setLogFilePath(String)
+        +getLogFilePath() String
+    }
+    class OrderValidator { +validate(Map) Optional~String~ }
+    class DiscountCalculator { +calculate(String, double, int) double }
+    class TaxCalculator { +calculate(String, double) double }
+    class PaymentRegistry { +register(String, PaymentStrategy) +find(String) Optional~PaymentStrategy~ }
+    class PaymentStrategy { <<interface>> +pay(Map, double) PaymentResult }
+    class CreditCardPayment
+    class EasyPaisaPayment
+    class CashOnDeliveryPayment
+    class NotificationRegistry { +register(String, NotificationService) +find(String) Optional~NotificationService~ }
+    class NotificationService { <<interface>> +send(Map, String, double) }
+    class EmailNotificationService
+    class SmsNotificationService
+    class OrderRepository { <<interface>> +save(String, double, String) }
+    class FileOrderRepository
+
+    OrderBillingEngine --> OrderValidator
+    OrderBillingEngine --> DiscountCalculator
+    OrderBillingEngine --> TaxCalculator
+    OrderBillingEngine --> PaymentRegistry
+    OrderBillingEngine --> NotificationRegistry
+    OrderBillingEngine --> OrderRepository
+    PaymentRegistry o-- PaymentStrategy
+    PaymentStrategy <|.. CreditCardPayment
+    PaymentStrategy <|.. EasyPaisaPayment
+    PaymentStrategy <|.. CashOnDeliveryPayment
+    NotificationRegistry o-- NotificationService
+    NotificationService <|.. EmailNotificationService
+    NotificationService <|.. SmsNotificationService
+    OrderRepository <|.. FileOrderRepository
